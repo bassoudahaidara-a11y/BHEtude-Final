@@ -68,13 +68,13 @@ object Groq {
         val body = JSONObject().put("model", m).put("messages", messages).put("temperature", 0.4)
         if (m.startsWith("qwen")) body.put("reasoning_effort", "none")
         else if (m.contains("gpt-oss")) body.put("reasoning_effort", "low")
-        for (attempt in 0..2) {
+        for (attempt in 0..1) {
             try {
                 val r = JSONObject(http("/chat/completions", body))
                 return clean(r.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", ""))
             } catch (e: RateLimit) {
-                if (attempt == 2) throw e
-                Thread.sleep(15000)
+                if (attempt == 1) throw e
+                Thread.sleep(6000)
             }
         }
         throw Exception("Limite Groq atteinte : réessaie dans une minute.")

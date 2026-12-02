@@ -3,19 +3,22 @@ package com.bassouda.etude
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
-import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -56,6 +59,10 @@ class MainActivity : Activity() {
     private lateinit var quizLog: RichOut
     private lateinit var quizAnswer: EditText
     private lateinit var speakCheck: CheckBox
+    private lateinit var badge: TextView
+    private lateinit var cardsTab: CardsTab
+    private lateinit var msgTab: MsgTab
+    val tools: Tools by lazy { Tools(this) }
     private val tabs = ArrayList<View>()
     private val tabBtns = ArrayList<Button>()
     private var tts: TextToSpeech? = null
@@ -67,13 +74,26 @@ class MainActivity : Activity() {
     private val logSb = StringBuilder()
     var curTab = 0
     var onDictated: ((EditText) -> Unit)? = null
+    @Volatile var netOk = true
+    var forceOffline = false
+    private var nearbyCb: ((Boolean) -> Unit)? = null
+    private var lq: List<Local.QA> = emptyList()
+    private var lqI = 0
+    private var lqScore = 0
+    private var lqGood = 0
+    private var lqMode = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        prefs = getSharedPreferences("bh", MODE_PRIVATE)
+        Store.init(this)
+        prefs = Store.p
         Groq.key = prefs.getString("key", "") ?: ""
-        Db.base = prefs.getString("db", "") ?: ""
-        tts = TextToSpeech(this) { st -> if (st == TextToSpeech.SUCCESS) { tts?.language = Locale.FRENCH; tts?.setSpeechRate(0.95f); ttsOk = true } }
+        forceOffline = prefs.getBoolean("offline", false)
+        tts = TextToSpeech(this) { st ->
+            if (st == TextToSpeech.SUCCESS) { tts?.language = Locale.FRENCH; tts?.setSpeechRate(0.95f); ttsOk = true }
+        }
+        cardsTab = CardsTab(this)
+        msgTab = MsgTab(this)
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -86,38 +106,101 @@ class MainActivity : Activity() {
         val head = LinearLayout(this)
         head.gravity = Gravity.CENTER_VERTICAL
         head.setPadding(dp(16), dp(10), dp(16), dp(6))
+        val tcol = LinearLayout(this)
+        tcol.orientation = LinearLayout.VERTICAL
         val title = TextView(this)
         title.text = "BH Étude"
         title.textSize = 24f
         title.setTextColor(CYAN)
         title.typeface = Typeface.DEFAULT_BOLD
-        head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(btn("Clé", CARD) { askKey() })
+        badge = TextView(this)
+        badge.textSize = 11f
+        tcol.addView(title)
+        tcol.addView(badge)
+        head.addView(tcol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(btn("☰ Menu", CARD) { tools.menu() })
         root.addView(head)
 
         val frame = FrameLayout(this)
-        tabs.add(lessonTab()); tabs.add(understandTab()); tabs.add(quizTab()); tabs.add(msgTab())
+        tabs.add(lessonTab())
+        tabs.add(understandTab())
+        tabs.add(quizTab())
+        tabs.add(cardsTab.build())
+        tabs.add(msgTab.build())
         for (t in tabs) frame.addView(t, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         lessonBox.setText(prefs.getString("lesson", "") ?: "")
         Coach(this).attach(frame)
         root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val bar = LinearLayout(this)
-        val names = listOf("📖\nLeçon", "✍️\nCompris", "🎯\nÉvaluer", "💬\nMessages")
-        for (i in names.indices) { val tb = btn(names[i], CARD) { show(i) }; tb.textSize = 12f; tb.minHeight = 0; tb.setPadding(0, dp(6), 0, dp(6)); tabBtns.add(tb); bar.addView(tb, w1()) }
+        val names = listOf("📖\nLeçon", "✍️\nCompris", "🎯\nÉvaluer", "🗂\nCartes", "💬\nSalon")
+        for (i in names.indices) {
+            val tb = btn(names[i], CARD) { show(i) }
+            tb.textSize = 11f
+            tb.minHeight = 0
+            tb.setPadding(0, dp(6), 0, dp(6))
+            tabBtns.add(tb)
+            bar.addView(tb, w1())
+        }
         root.addView(bar)
         setContentView(root)
         show(0)
-        if (Groq.key.isBlank()) askKey()
+        initNet()
+        updateBadge()
+        if (Groq.key.isBlank() && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            askKey()
+        }
     }
+
+    // ---------- réseau et mode ----------
+    private fun initNet() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            netOk = cm.activeNetwork != null
+            Md.offline = !netOk
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(n: Network) { netOk = true; Md.offline = false; runOnUiThread { updateBadge() } }
+                override fun onLost(n: Network) { netOk = false; Md.offline = true; runOnUiThread { updateBadge() } }
+            })
+        } catch (e: Exception) {
+        }
+    }
+
+    fun useOnline(): Boolean = !forceOffline && netOk && Groq.key.isNotBlank()
+
+    fun updateBadge() {
+        if (!::badge.isInitialized) return
+        val orange = 0xFFFFB74D.toInt()
+        if (forceOffline) { badge.text = "🟠 Mode hors ligne choisi · moteur BH local"; badge.setTextColor(orange) }
+        else if (!netOk) { badge.text = "🟠 Pas d'internet · moteur BH local"; badge.setTextColor(orange) }
+        else if (Groq.key.isBlank()) { badge.text = "🟠 Pas de clé Groq · moteur BH local"; badge.setTextColor(orange) }
+        else { badge.text = "🟢 IA en ligne connectée"; badge.setTextColor(0xFF66BB6A.toInt()) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateBadge()
+    }
+
+    fun toast(s: String) { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
 
     // ---------- helpers UI ----------
     fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-    fun shape(c: Int): GradientDrawable { val g = GradientDrawable(); g.setColor(c); g.cornerRadius = dp(14).toFloat(); return g }
+    fun shape(c: Int): GradientDrawable {
+        val g = GradientDrawable()
+        g.setColor(c)
+        g.cornerRadius = dp(14).toFloat()
+        return g
+    }
     fun btn(text: String, color: Int = ACC, onClick: () -> Unit): Button {
         val b = Button(this)
-        b.text = text; b.isAllCaps = false; b.setTextColor(Color.WHITE); b.textSize = 14f
-        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(color, Color.rgb((Color.red(color) * 0.78f).toInt(), (Color.green(color) * 0.78f).toInt(), (Color.blue(color) * 0.78f).toInt())))
+        b.text = text
+        b.isAllCaps = false
+        b.setTextColor(Color.WHITE)
+        b.textSize = 14f
+        val dark = Color.rgb((Color.red(color) * 0.78f).toInt(), (Color.green(color) * 0.78f).toInt(), (Color.blue(color) * 0.78f).toInt())
+        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(color, dark))
         g.cornerRadius = dp(16).toFloat()
         b.background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), g, null)
         b.setOnClickListener { onClick() }
@@ -138,14 +221,20 @@ class MainActivity : Activity() {
     fun wrap(l: LinearLayout): View { val s = ScrollView(this); s.addView(l); return s }
     fun label(t: String): TextView {
         val v = TextView(this)
-        v.text = t; v.textSize = 18f; v.setTextColor(CYAN); v.typeface = Typeface.DEFAULT_BOLD
+        v.text = t
+        v.textSize = 18f
+        v.setTextColor(CYAN)
+        v.typeface = Typeface.DEFAULT_BOLD
         v.setPadding(0, dp(6), 0, dp(8))
         return v
     }
     fun edit(hint: String, lines: Int): EditText {
         val e = EditText(this)
-        e.hint = hint; e.setHintTextColor(0xFF8899BB.toInt()); e.setTextColor(Color.WHITE)
-        e.minLines = lines; e.gravity = Gravity.TOP
+        e.hint = hint
+        e.setHintTextColor(0xFF8899BB.toInt())
+        e.setTextColor(Color.WHITE)
+        e.minLines = lines
+        e.gravity = Gravity.TOP
         e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         e.background = shape(CARD)
         e.setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -153,7 +242,9 @@ class MainActivity : Activity() {
     }
     fun out(): TextView {
         val t = TextView(this)
-        t.setTextColor(Color.WHITE); t.textSize = 16f; t.setTextIsSelectable(true)
+        t.setTextColor(Color.WHITE)
+        t.textSize = 16f
+        t.setTextIsSelectable(true)
         t.background = shape(CARD)
         t.setPadding(dp(12), dp(12), dp(12), dp(12))
         t.setLineSpacing(0f, 1.15f)
@@ -172,26 +263,28 @@ class MainActivity : Activity() {
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(20), dp(8), dp(20), 0)
         val k = EditText(this)
-        k.hint = "Clé Groq (gsk_…)"
+        k.hint = "Clé Groq (gsk_…), facultative"
         k.setSingleLine(true)
         k.setText(Groq.key)
-        val u = EditText(this)
-        u.hint = "Adresse Firebase (messagerie)"
-        u.setSingleLine(true)
-        u.setText(Db.base)
+        val off = CheckBox(this)
+        off.text = "Mode hors ligne permanent (moteur BH local)"
+        off.isChecked = forceOffline
         box.addView(k)
-        box.addView(u)
+        box.addView(off)
         AlertDialog.Builder(this).setTitle("Réglages").setView(box)
-            .setPositiveButton("Enregistrer et tester") { _, _ ->
+            .setPositiveButton("Enregistrer") { _, _ ->
                 Groq.key = k.text.toString().trim()
-                Db.base = Db.clean(u.text.toString())
-                prefs.edit().putString("key", Groq.key).putString("db", Db.base).apply()
-                Toast.makeText(this, "Test de la clé en cours…", Toast.LENGTH_SHORT).show()
-                bg({ if (Groq.key.isEmpty()) "Clé Groq vide." else Groq.test() }) { r -> Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+                forceOffline = off.isChecked
+                prefs.edit().putString("key", Groq.key).putBoolean("offline", forceOffline).apply()
+                updateBadge()
+                if (Groq.key.isEmpty() || forceOffline) toast("Le moteur BH hors ligne sera utilisé.")
+                else {
+                    toast("Test de la clé en cours…")
+                    bg({ Groq.test() }) { r -> toast(r) }
+                }
             }
             .setNegativeButton("Plus tard", null).show()
     }
-    fun hasKey(): Boolean { if (Groq.key.isBlank()) { askKey(); return false }; return true }
 
     fun bg(work: () -> String, done: (String) -> Unit) {
         Thread {
@@ -211,7 +304,7 @@ class MainActivity : Activity() {
     private fun lessonTab(): View {
         val l = page()
         l.addView(label("Ma leçon"))
-        lessonBox = edit("Écris ou colle ton cours ici, ou importe un PDF, une image, une vidéo…", 6)
+        lessonBox = edit("Écris, dicte ou colle ton cours ici, ou importe un PDF, une image, une vidéo…", 6)
         l.addView(lessonBox)
         val r1 = row()
         r1.addView(btn("📄 PDF") { pick("application/pdf", 10) }, w1())
@@ -223,24 +316,47 @@ class MainActivity : Activity() {
         l.addView(videoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)))
         l.addView(btn("📸 Expliquer cet instant de la vidéo", 0xFF1B8A5A.toInt()) { explainFrame() })
         val r2 = row()
-        r2.addView(btn("Résumé") { ai("Fais un résumé clair et structuré de cette leçon.") }, w1())
-        r2.addView(btn("Explique + exemples") { ai("Explique cette leçon comme un bon professeur, étape par étape, avec au moins trois exemples concrets et simples.") }, w1())
+        r2.addView(btn("Résumé") { ai("resume", "Fais un résumé clair et structuré de cette leçon.") }, w1())
+        r2.addView(btn("Explique + exemples") { ai("explique", "Explique cette leçon comme un bon professeur, étape par étape, avec au moins trois exemples concrets et simples.") }, w1())
         l.addView(r2)
         val r3 = row()
-        r3.addView(btn("Fiche de révision") { ai("Fais une fiche de révision : les points essentiels, les formules ou définitions à retenir, et un mini-exemple pour chacun.") }, w1())
-        r3.addView(btn("🔊 Lire") { speak(lessonOut.text.toString()) }, w1())
+        r3.addView(btn("Fiche de révision") { ai("fiche", "Fais une fiche de révision : un tableau des notions à retenir, les formules importantes, et un mini-exemple pour chacune.") }, w1())
+        r3.addView(btn("🔊 Lire la réponse") { speak(lessonOut.text) }, w1())
         l.addView(r3)
+        val r4 = row()
+        r4.addView(btn("🎤 Dicter", ACC) { dictate(lessonBox) }, w1())
+        r4.addView(btn("🔊 Lire ma leçon", ACC) { speak(lessonBox.text.toString()) }, w1())
+        l.addView(r4)
+        val r5 = row()
+        r5.addView(btn("💾 Enregistrer", CARD) { tools.saveCurrent() }, w1())
+        r5.addView(btn("🗂 Créer cartes", CARD) { cardsTab.createFromLesson() }, w1())
+        r5.addView(btn("📤 Partager", CARD) { shareLesson() }, w1())
+        l.addView(r5)
         lessonOut = RichOut(this)
         l.addView(lessonOut.view)
         return wrap(l)
     }
 
-    private fun ai(instr: String) {
+    private fun shareLesson() {
+        val t = (if (lessonOut.text.length > 20) lessonOut.text else lessonBox.text.toString()).trim()
+        if (t.isEmpty()) { toast("Rien à partager."); return }
+        val i = Intent(Intent.ACTION_SEND)
+        i.type = "text/plain"
+        i.putExtra(Intent.EXTRA_TEXT, t)
+        startActivity(Intent.createChooser(i, "Partager"))
+    }
+
+    private fun ai(kind: String, instr: String) {
         val src = lessonBox.text.toString().trim()
         if (src.isEmpty()) { lessonOut.text = "Ajoute d'abord une leçon (texte, PDF, image ou vidéo)."; return }
-        if (!hasKey()) return
-        lessonOut.text = "Je réfléchis…"
-        bg({ Groq.ask(SYS, instr + "\n\nLEÇON :\n" + src.take(12000)) }) { lessonOut.text = it }
+        val on = useOnline()
+        lessonOut.text = if (on) "Je réfléchis…" else "Je travaille hors ligne…"
+        bg({
+            if (on) {
+                try { Groq.ask(SYS, instr + "\n\nLEÇON :\n" + Local.condense(src, 6000)) }
+                catch (e: Exception) { Local.byKind(kind, src) + "\n\n(L'IA en ligne n'a pas répondu : " + (e.message ?: "erreur") + ". Voici la réponse du moteur BH hors ligne.)" }
+            } else Local.byKind(kind, src)
+        }) { lessonOut.text = it; Store.gain(3) }
     }
 
     private fun pick(mime: String, code: Int) {
@@ -260,49 +376,68 @@ class MainActivity : Activity() {
 
     private fun gotText(r: String, what: String) {
         if (r.startsWith("Erreur")) lessonOut.text = r
-        else { lessonBox.setText(r); lessonOut.text = what + " importé. Choisis maintenant Résumé ou Explique + exemples." }
+        else if (r.isBlank()) lessonOut.text = "Aucun texte lisible trouvé. Essaie avec un document plus net."
+        else { lessonBox.setText(r); lessonOut.text = what + " importé. Choisis maintenant Résumé ou Explique + exemples."; Store.gain(2) }
     }
 
     private fun importPdf(uri: Uri) {
-        if (!hasKey()) return
-        lessonOut.text = "Lecture du PDF (12 premières pages au maximum)…"
-        bg({
-            val pfd = contentResolver.openFileDescriptor(uri, "r") ?: throw Exception("PDF illisible")
-            val sb = StringBuilder()
-            pfd.use { f ->
-                val rd = PdfRenderer(f)
-                val n = minOf(rd.pageCount, 12)
-                var p = 0
-                while (p < n) {
-                    val cur = p + 1
-                    runOnUiThread { lessonOut.text = "Lecture du PDF : page " + cur + " sur " + n + "…" }
-                    val bmps = ArrayList<Bitmap>()
-                    for (k in p until minOf(p + 2, n)) {
-                        val pg = rd.openPage(k)
-                        val h = (1000f * pg.height / pg.width).toInt()
-                        val bm = Bitmap.createBitmap(1000, h, Bitmap.Config.ARGB_8888)
-                        bm.eraseColor(Color.WHITE)
-                        pg.render(bm, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        pg.close()
-                        bmps.add(bm)
-                    }
-                    sb.append(Groq.askImages("Tu transcris des pages de cours.", "Recopie fidèlement tout le texte de ces pages (formules comprises), sans rien ajouter.", bmps)).append("\n\n")
-                    p += 2
-                }
-                rd.close()
+        lessonOut.text = "Ouverture du PDF…"
+        bg({ PdfText.pageCount(this, uri).toString() }) { r ->
+            val n = r.toIntOrNull()
+            if (n == null) lessonOut.text = r
+            else if (n <= 25) readPdf(uri, 1, n)
+            else askRange(uri, n)
+        }
+    }
+
+    private fun askRange(uri: Uri, n: Int) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        val e1 = EditText(this)
+        e1.hint = "De la page"
+        e1.inputType = InputType.TYPE_CLASS_NUMBER
+        e1.setText("1")
+        val e2 = EditText(this)
+        e2.hint = "À la page"
+        e2.inputType = InputType.TYPE_CLASS_NUMBER
+        e2.setText(minOf(n, 25).toString())
+        box.addView(e1)
+        box.addView(e2)
+        AlertDialog.Builder(this).setTitle("Ce PDF a " + n + " pages")
+            .setMessage("Choisis les pages à lire (30 pages maximum à la fois). Tu pourras importer la suite ensuite.").setView(box)
+            .setPositiveButton("Lire") { _, _ ->
+                val from = (e1.text.toString().toIntOrNull() ?: 1).coerceIn(1, n)
+                val to = (e2.text.toString().toIntOrNull() ?: minOf(n, 25)).coerceIn(from, minOf(n, from + 29))
+                readPdf(uri, from, to)
             }
-            sb.toString()
-        }) { gotText(it, "PDF") }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    private fun readPdf(uri: Uri, from: Int, to: Int) {
+        lessonOut.text = "Lecture du PDF…"
+        bg({ PdfText.read(this, uri, from, to) { m -> runOnUiThread { lessonOut.text = m } } }) { gotText(it, "PDF (pages " + from + " à " + to + ")") }
+    }
+
+    /** Image : IA en ligne si possible (une seule demande), sinon lecture hors ligne sur le téléphone. */
+    private fun readImage(bm: Bitmap, on: Boolean): String {
+        if (on) {
+            try {
+                return Groq.askImages("Tu transcris une page de cahier ou de livre.", "Recopie fidèlement tout le texte de cette image (formules comprises). S'il n'y a pas de texte, décris-la pour un élève.", listOf(bm))
+            } catch (e: Exception) {
+            }
+        }
+        return Ocr.read(bm).trim()
     }
 
     private fun importImage(uri: Uri) {
-        if (!hasKey()) return
-        lessonOut.text = "Lecture de l'image…"
+        val on = useOnline()
+        lessonOut.text = if (on) "Lecture de l'image…" else "Lecture de l'image hors ligne…"
         bg({
             val opt = BitmapFactory.Options()
             opt.inSampleSize = 2
             val bm = contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opt) } ?: throw Exception("Image illisible")
-            Groq.askImages("Tu transcris une page de cahier ou de livre.", "Recopie fidèlement tout le texte de cette image (formules comprises). S'il n'y a pas de texte, décris-la pour un élève.", listOf(bm))
+            readImage(bm, on)
         }) { gotText(it, "Image") }
     }
 
@@ -318,7 +453,7 @@ class MainActivity : Activity() {
     private fun explainFrame() {
         val u = videoUri
         if (u == null) { lessonOut.text = "Importe d'abord une vidéo."; return }
-        if (!hasKey()) return
+        val on = useOnline()
         val pos = videoView.currentPosition * 1000L
         lessonOut.text = "J'observe la vidéo…"
         bg({
@@ -327,7 +462,16 @@ class MainActivity : Activity() {
             val bm = md.getFrameAtTime(pos, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             md.release()
             if (bm == null) throw Exception("Image de la vidéo introuvable")
-            Groq.askImages(SYS, "Voici une image d'une vidéo de cours. Explique précisément ce qu'elle montre, comme un professeur, avec des exemples.", listOf(bm))
+            var res = ""
+            if (on) {
+                try { res = Groq.askImages(SYS, "Voici une image d'une vidéo de cours. Explique précisément ce qu'elle montre, comme un professeur, avec des exemples.", listOf(bm)) }
+                catch (e: Exception) { res = "" }
+            }
+            if (res.isBlank()) {
+                val t = Ocr.read(bm).trim()
+                res = if (t.isEmpty()) "Je ne vois pas de texte sur cette image de la vidéo." else "## Texte lu sur l'image\n" + t
+            }
+            res
         }) { lessonOut.text = it }
     }
 
@@ -349,12 +493,17 @@ class MainActivity : Activity() {
     private fun checkUnderstanding() {
         val mine = understandBox.text.toString().trim()
         if (mine.isEmpty()) { understandOut.text = "Écris ou dis d'abord ce que tu as compris."; return }
-        if (!hasKey()) return
-        val src = lessonBox.text.toString().trim().ifEmpty { "(aucune leçon fournie : juge avec tes connaissances)" }
-        understandOut.text = "Je vérifie…"
-        val q = "LEÇON :\n" + src.take(10000) + "\n\nCE QUE L'ÉLÈVE A COMPRIS :\n" + mine +
+        val raw = lessonBox.text.toString().trim()
+        val on = useOnline()
+        understandOut.text = if (on) "Je vérifie…" else "Je vérifie hors ligne…"
+        val q = "LEÇON :\n" + Local.condense(raw.ifEmpty { "(aucune leçon fournie : juge avec tes connaissances)" }, 5000) +
+            "\n\nCE QUE L'ÉLÈVE A COMPRIS :\n" + mine +
             "\n\nRéponds en 4 parties : 1) Ce qui est juste. 2) Ce qui est faux ou ce qui manque. 3) La bonne explication corrigée. 4) Une note sur 10. Sois encourageant."
-        bg({ Groq.ask(SYS, q) }) { understandOut.text = it }
+        bg({
+            if (on) {
+                try { Groq.ask(SYS, q) } catch (e: Exception) { Local.check(raw, mine) }
+            } else Local.check(raw, mine)
+        }) { understandOut.text = it; Store.gain(3) }
     }
 
     // ---------- Onglet 3 : évaluation ----------
@@ -382,24 +531,69 @@ class MainActivity : Activity() {
     private fun startQuiz() {
         val src = lessonBox.text.toString().trim()
         if (src.isEmpty()) { quizLog.text = "Ajoute d'abord une leçon dans l'onglet Leçon."; return }
-        if (!hasKey()) return
-        quiz = JSONArray()
         logSb.setLength(0)
+        quiz = JSONArray()
+        if (!useOnline()) { startLocalQuiz(src); return }
+        lqMode = false
         quiz.put(m("system", SYS + " Tu interroges l'élève sur la leçon fournie. Pose UNE seule question à la fois et attends sa réponse. " +
             "Après chaque réponse, dis si c'est juste, corrige en une ou deux phrases, puis pose la question suivante. " +
-            "Après 5 questions, donne une note sur 20 et des conseils. LEÇON :\n" + src.take(10000)))
+            "Après 5 questions, donne une note sur 20 et des conseils. LEÇON :\n" + Local.condense(src, 5000)))
         quiz.put(m("user", "Je suis prêt, pose-moi la première question."))
         quizLog.text = "Je prépare la première question…"
         turn()
     }
 
+    private fun startLocalQuiz(src: String) {
+        lq = Local.cloze(src, 6).shuffled()
+        if (lq.isEmpty()) { quizLog.text = "Ta leçon est trop courte pour créer des questions. Ajoute plus de texte."; return }
+        lqMode = true
+        lqI = 0
+        lqScore = 0
+        lqGood = 0
+        logSb.append(Md.bubble(false, "Moteur BH", "Évaluation hors ligne : " + lq.size + " questions. Réponds sans regarder ta leçon !"))
+        askLocal()
+    }
+
+    private fun askLocal() {
+        logSb.append(Md.bubble(false, "Moteur BH", "**Question " + (lqI + 1) + " sur " + lq.size + "**\n\n" + lq[lqI].q))
+        quizLog.chat(logSb.toString())
+        if (speakCheck.isChecked) speak(lq[lqI].q)
+    }
+
+    private fun localAnswer(ans: String) {
+        val qa = lq[lqI]
+        val g = Local.grade(ans, qa.a)
+        logSb.append(Md.bubble(true, "", ans))
+        val fb: String
+        if (g == 2) { lqScore += 2; lqGood++; fb = "✅ Bravo, c'est juste !" }
+        else if (g == 1) { lqScore += 1; fb = "🟡 Presque. Réponse attendue : **" + qa.a + "**" }
+        else fb = "❌ Pas tout à fait. Réponse : **" + qa.a + "**"
+        Store.gain(if (g == 2) 3 else 1)
+        lqI++
+        if (lqI >= lq.size) {
+            val note = Math.round(lqScore * 20.0 / (lq.size * 2)).toInt()
+            Store.addStat("qtot", lq.size.toLong())
+            Store.addStat("qok", lqGood.toLong())
+            val conseil = if (note >= 16) "Excellent travail !" else if (note >= 10) "C'est bien, relis les points ratés puis refais l'évaluation." else "Relis ta leçon, crée des cartes dans l'onglet Cartes et réessaie demain."
+            logSb.append(Md.bubble(false, "Moteur BH", fb + "\n\n## Résultat : " + note + "/20\n" + conseil))
+            lqMode = false
+            quizLog.chat(logSb.toString())
+        } else {
+            logSb.append(Md.bubble(false, "Moteur BH", fb))
+            askLocal()
+        }
+    }
+
     private fun sendAnswer() {
-        val a = quizAnswer.text.toString().trim()
-        if (a.isEmpty() || quiz.length() == 0) return
-        quiz.put(m("user", a))
-        logSb.append(Md.bubble(true, "", a))
+        val ans = quizAnswer.text.toString().trim()
+        if (ans.isEmpty()) return
+        if (lqMode) { quizAnswer.setText(""); localAnswer(ans); return }
+        if (quiz.length() == 0) return
+        quiz.put(m("user", ans))
+        logSb.append(Md.bubble(true, "", ans))
         quizLog.chat(logSb.toString() + Md.bubble(false, "", "…"))
         quizAnswer.setText("")
+        Store.gain(2)
         turn()
     }
 
@@ -407,7 +601,7 @@ class MainActivity : Activity() {
         bg({ Groq.chat(quiz) }) { r ->
             if (r.startsWith("Erreur")) {
                 quiz.remove(quiz.length() - 1)
-                quizLog.chat(logSb.toString() + Md.bubble(false, "", r))
+                quizLog.chat(logSb.toString() + Md.bubble(false, "", r + "\n\nTu peux passer en mode hors ligne dans ☰ Menu > Réglages."))
             } else {
                 quiz.put(m("assistant", r))
                 logSb.append(Md.bubble(false, "Professeur", r))
@@ -416,9 +610,6 @@ class MainActivity : Activity() {
             }
         }
     }
-
-    // ---------- Onglet 4 : messagerie ----------
-    private fun msgTab(): View = MsgTab(this).build()
 
     // ---------- Voix ----------
     fun dictate(t: EditText) {
@@ -430,15 +621,36 @@ class MainActivity : Activity() {
         startListening()
     }
 
+    /** Autorisations pour les salons de proximité (Bluetooth, Wi-Fi direct). */
+    fun askNearby(cb: (Boolean) -> Unit) {
+        val need = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            need.add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            need.add(Manifest.permission.BLUETOOTH_CONNECT)
+            need.add(Manifest.permission.BLUETOOTH_SCAN)
+        }
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        if (Build.VERSION.SDK_INT <= 32) need.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) { cb(true); return }
+        nearbyCb = cb
+        requestPermissions(missing.toTypedArray(), 2)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startListening()
+        if (requestCode == 2) {
+            val cb = nearbyCb
+            nearbyCb = null
+            cb?.invoke(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
+        }
     }
 
     private fun startListening() {
         val t = pendingTarget ?: return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(this, "La reconnaissance vocale n'est pas disponible sur ce téléphone.", Toast.LENGTH_LONG).show()
+            toast("La reconnaissance vocale n'est pas disponible sur ce téléphone.")
             return
         }
         recognizer?.destroy()
@@ -464,6 +676,7 @@ class MainActivity : Activity() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+        if (!netOk) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         sr.startListening(i)
     }
 
@@ -473,6 +686,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        msgTab.stop()
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()

@@ -186,15 +186,15 @@ class Coach(private val a: MainActivity) {
     }
 
     private fun sys(): String {
-        val names = listOf("Leçon", "Compris (ma compréhension)", "Évaluer", "Messages")
+        val names = listOf("Leçon", "Compris (ma compréhension)", "Évaluer", "Cartes", "Salon de proximité")
         return a.SYS + " Tu es le coach, dans un petit coin de l'application. Réponds en 2 à 5 phrases courtes, comme à l'oral, puis propose une action utile. " +
-            "L'application a 4 onglets : Leçon (importer PDF, image ou vidéo, résumé, explications avec exemples), Compris, Évaluer, Messages (salons). " +
+            "L'application a 4 onglets : Leçon (importer PDF, image ou vidéo, résumé, explications avec exemples), Compris, Évaluer, Cartes (révision), Salon (discussion entre téléphones proches). " +
             "Onglet actuel : " + names[a.curTab] + ". Leçon de l'élève (peut être vide) :\n" + a.lessonBox.text.toString().take(4000)
     }
 
     private fun send(t0: String) {
         val t = t0.trim()
-        if (t.isEmpty() || !a.hasKey()) return
+        if (t.isEmpty()) return
         input.setText("")
         hist.add(Pair("user", t))
         push(true, t)
@@ -202,7 +202,11 @@ class Coach(private val a: MainActivity) {
         status.text = "● Je réfléchis…"
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", sys()))
         for (p in hist.takeLast(10)) msgs.put(JSONObject().put("role", p.first).put("content", p.second))
-        a.bg({ Groq.chat(msgs) }) { r ->
+        a.bg({
+            if (a.useOnline()) {
+                try { Groq.chat(msgs) } catch (e: Exception) { Local.reply(t, a.lessonBox.text.toString()) }
+            } else Local.reply(t, a.lessonBox.text.toString())
+        }) { r ->
             status.text = "● En ligne, je t'écoute"
             if (r.startsWith("Erreur")) push(false, r)
             else { hist.add(Pair("assistant", r)); push(false, r, true) }

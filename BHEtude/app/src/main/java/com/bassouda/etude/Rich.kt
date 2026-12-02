@@ -36,7 +36,8 @@ object Md {
         return t
     }
 
-    fun html(md: String): String {
+    fun html(md0: String): String {
+        val md = if (offline) tex(md0) else md0
         val lines = md.replace("\r", "").split("\n")
         val sb = StringBuilder()
         var list = ""
@@ -104,18 +105,64 @@ object Md {
         return sb.toString()
     }
 
+    var offline = false
+
+    private val SYM = linkedMapOf(
+        "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\Delta" to "Δ", "\\delta" to "δ", "\\theta" to "θ",
+        "\\lambda" to "λ", "\\mu" to "μ", "\\pi" to "π", "\\sigma" to "σ", "\\omega" to "ω", "\\Omega" to "Ω",
+        "\\times" to "×", "\\cdot" to "·", "\\div" to "÷", "\\pm" to "±", "\\leq" to "≤", "\\le" to "≤",
+        "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠", "\\approx" to "≈", "\\infty" to "∞",
+        "\\rightarrow" to "→", "\\Rightarrow" to "⇒", "\\to" to "→", "\\degree" to "°",
+        "\\left" to "", "\\right" to "", "\\quad" to "  ", "\\," to " ", "\\;" to " ", "\\ " to " "
+    )
+    private val SUP = mapOf('0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴', '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹', 'n' to 'ⁿ', '+' to '⁺', '-' to '⁻')
+    private val SUB = mapOf('0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄', '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉')
+
+    private fun mapAll(s: String, m: Map<Char, Char>): String? {
+        val sb = StringBuilder()
+        for (ch in s) {
+            val r = m[ch] ?: return null
+            sb.append(r)
+        }
+        return sb.toString()
+    }
+
+    private fun wrapTex(x: String): String = if (x.length <= 1 || x.all { it.isLetterOrDigit() }) x else "(" + x + ")"
+
+    /** Sans internet, les formules LaTeX sont converties en symboles simples (², √, ×, Δ…). */
+    fun tex(src: String): String {
+        var t = src.replace("\$\$", "").replace("\\[", "").replace("\\]", "").replace("\\(", "").replace("\\)", "").replace("\$", "")
+        var changed = true
+        while (changed) {
+            changed = false
+            t = Regex("\\\\frac\\{([^{}]*)\\}\\{([^{}]*)\\}").replace(t) { changed = true; wrapTex(it.groupValues[1]) + "/" + wrapTex(it.groupValues[2]) }
+        }
+        t = Regex("\\\\sqrt\\{([^{}]*)\\}").replace(t) { "√" + wrapTex(it.groupValues[1]) }
+        t = Regex("\\^\\{([^{}]*)\\}").replace(t) { mapAll(it.groupValues[1], SUP) ?: ("^(" + it.groupValues[1] + ")") }
+        t = Regex("\\^([0-9n])").replace(t) { SUP[it.groupValues[1][0]].toString() }
+        t = Regex("_\\{([^{}]*)\\}").replace(t) { mapAll(it.groupValues[1], SUB) ?: ("_" + it.groupValues[1]) }
+        t = Regex("_([0-9])").replace(t) { SUB[it.groupValues[1][0]].toString() }
+        t = Regex("\\\\text\\{([^{}]*)\\}").replace(t) { it.groupValues[1] }
+        for (e in SYM.entries.sortedByDescending { it.key.length }) t = t.replace(e.key, e.value)
+        return t.replace("\\", "").replace("{", "").replace("}", "")
+    }
+
     fun bubble(mine: Boolean, who: String, md: String): String =
         "<div class='b " + (if (mine) "me" else "ot") + "'>" +
             (if (who.isEmpty()) "" else "<div class=n>" + esc(who) + "</div>") + html(md) + "</div>"
 
-    fun page(body: String, fill: Boolean): String =
-        "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>" +
-            "<link rel=stylesheet href='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'><style>" + CSS + "</style></head><body>" + body +
+    fun page(body: String, fill: Boolean): String {
+        val head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        val js = "var F=" + fill + ";function u(){if(F){window.scrollTo(0,document.documentElement.scrollHeight)}else{Android.h(document.documentElement.scrollHeight)}}"
+        val tail = "try{new ResizeObserver(u).observe(document.body)}catch(e){}u();</script></body></html>"
+        if (offline) return head + "<style>" + CSS + "</style></head><body>" + body + "<script>" + js + "window.addEventListener('load',u);" + tail
+        return head + "<link rel=stylesheet href='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'><style>" + CSS + "</style></head><body>" + body +
             "<script src='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js'></script>" +
             "<script src='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js'></script>" +
-            "<script>var F=" + fill + ";function u(){if(F){window.scrollTo(0,document.documentElement.scrollHeight)}else{Android.h(document.documentElement.scrollHeight)}}" +
-            "function r(){try{renderMathInElement(document.body,{delimiters:[{left:'\$\$',right:'\$\$',display:true},{left:'\\\\[',right:'\\\\]',display:true},{left:'\$',right:'\$',display:false},{left:'\\\\(',right:'\\\\)',display:false}],throwOnError:false})}catch(e){}u()}" +
-            "window.addEventListener('load',r);try{new ResizeObserver(u).observe(document.body)}catch(e){}u();</script></body></html>"
+            "<script>" + js +
+            "function r(){try{renderMathInElement(document.body,{delimiters:[{left:'\\$\\$',right:'\\$\\$',display:true},{left:'\\\\[',right:'\\\\]',display:true},{left:'\\$',right:'\\$',display:false},{left:'\\\\(',right:'\\\\)',display:false}],throwOnError:false})}catch(e){}u()}" +
+            "window.addEventListener('load',r);" + tail
+    }
 
     /** Texte à lire à voix haute : sans symboles Markdown ni LaTeX. */
     fun speakable(s: String): String {
