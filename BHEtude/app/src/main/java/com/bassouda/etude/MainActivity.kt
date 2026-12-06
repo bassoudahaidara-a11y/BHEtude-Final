@@ -36,6 +36,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.MediaController
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
@@ -72,11 +73,14 @@ class MainActivity : Activity() {
     private var videoUri: Uri? = null
     private var quiz = JSONArray()
     private val logSb = StringBuilder()
+    private lateinit var daily: TextView
+    private var ttsRate = 0.95f
     var curTab = 0
     var onDictated: ((EditText) -> Unit)? = null
     @Volatile var netOk = true
     var forceOffline = false
     private var nearbyCb: ((Boolean) -> Unit)? = null
+    private var nearbyEssential: List<String> = emptyList()
     private var lq: List<Local.QA> = emptyList()
     private var lqI = 0
     private var lqScore = 0
@@ -89,8 +93,10 @@ class MainActivity : Activity() {
         prefs = Store.p
         Groq.key = prefs.getString("key", "") ?: ""
         forceOffline = prefs.getBoolean("offline", false)
+        Md.fontPx = prefs.getInt("fs", 16)
+        ttsRate = prefs.getInt("sr", 95) / 100f
         tts = TextToSpeech(this) { st ->
-            if (st == TextToSpeech.SUCCESS) { tts?.language = Locale.FRENCH; tts?.setSpeechRate(0.95f); ttsOk = true }
+            if (st == TextToSpeech.SUCCESS) { tts?.language = Locale.FRENCH; tts?.setSpeechRate(ttsRate); ttsOk = true }
         }
         cardsTab = CardsTab(this)
         msgTab = MsgTab(this)
@@ -116,7 +122,11 @@ class MainActivity : Activity() {
         badge = TextView(this)
         badge.textSize = 11f
         tcol.addView(title)
+        daily = TextView(this)
+        daily.textSize = 11f
+        daily.setTextColor(0xFF8FB8FF.toInt())
         tcol.addView(badge)
+        tcol.addView(daily)
         head.addView(tcol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(btn("☰ Menu", CARD) { tools.menu() })
         root.addView(head)
@@ -176,6 +186,12 @@ class MainActivity : Activity() {
         else if (!netOk) { badge.text = "🟠 Pas d'internet · moteur BH local"; badge.setTextColor(orange) }
         else if (Groq.key.isBlank()) { badge.text = "🟠 Pas de clé Groq · moteur BH local"; badge.setTextColor(orange) }
         else { badge.text = "🟢 IA en ligne connectée"; badge.setTextColor(0xFF66BB6A.toInt()) }
+        updateHeader()
+    }
+
+    fun updateHeader() {
+        if (!::daily.isInitialized) return
+        daily.text = "🔥 " + Store.streakNow() + " j · ⭐ " + Store.xpToday() + "/30 · 🗂 " + Store.dueCount() + " à revoir"
     }
 
     override fun onResume() {
@@ -252,6 +268,7 @@ class MainActivity : Activity() {
     }
     fun show(i: Int) {
         curTab = i
+        updateHeader()
         for (k in tabs.indices) tabs[k].visibility = if (k == i) View.VISIBLE else View.GONE
         for (k in tabBtns.indices) tabBtns[k].background = shape(if (k == i) ACC else CARD)
         tabs[i].alpha = 0f
@@ -269,15 +286,43 @@ class MainActivity : Activity() {
         val off = CheckBox(this)
         off.text = "Mode hors ligne permanent (moteur BH local)"
         off.isChecked = forceOffline
+        val fsL = TextView(this)
+        fsL.text = "Taille du texte : " + Md.fontPx
+        val fs = SeekBar(this)
+        fs.max = 14
+        fs.progress = (Md.fontPx - 12).coerceIn(0, 14)
+        fs.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { fsL.text = "Taille du texte : " + (p + 12) }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        val srL = TextView(this)
+        srL.text = "Vitesse de la voix : " + (ttsRate * 100).toInt() + " %"
+        val sr = SeekBar(this)
+        sr.max = 80
+        sr.progress = ((ttsRate * 100).toInt() - 60).coerceIn(0, 80)
+        sr.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { srL.text = "Vitesse de la voix : " + (p + 60) + " %" }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
         box.addView(k)
         box.addView(off)
+        box.addView(fsL)
+        box.addView(fs)
+        box.addView(srL)
+        box.addView(sr)
         AlertDialog.Builder(this).setTitle("Réglages").setView(box)
             .setPositiveButton("Enregistrer") { _, _ ->
                 Groq.key = k.text.toString().trim()
                 forceOffline = off.isChecked
-                prefs.edit().putString("key", Groq.key).putBoolean("offline", forceOffline).apply()
+                Md.fontPx = fs.progress + 12
+                ttsRate = (sr.progress + 60) / 100f
+                tts?.setSpeechRate(ttsRate)
+                prefs.edit().putString("key", Groq.key).putBoolean("offline", forceOffline)
+                    .putInt("fs", Md.fontPx).putInt("sr", (ttsRate * 100).toInt()).apply()
                 updateBadge()
-                if (Groq.key.isEmpty() || forceOffline) toast("Le moteur BH hors ligne sera utilisé.")
+                if (Groq.key.isEmpty() || forceOffline) toast("Réglages enregistrés. Le moteur BH hors ligne sera utilisé.")
                 else {
                     toast("Test de la clé en cours…")
                     bg({ Groq.test() }) { r -> toast(r) }
@@ -299,6 +344,37 @@ class MainActivity : Activity() {
     }
 
     fun stopSpeak() { tts?.stop() }
+
+    // ---------- sauvegarde ----------
+    fun startExport() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "application/json"
+        i.putExtra(Intent.EXTRA_TITLE, "sauvegarde-bh-etude.json")
+        startActivityForResult(i, 20)
+    }
+
+    fun startImport() { pick("*/*", 21) }
+
+    private fun writeBackup(uri: Uri) {
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(Store.exportJson().toByteArray(Charsets.UTF_8)) }
+            toast("Sauvegarde enregistrée ✅")
+        } catch (e: Exception) {
+            toast("Sauvegarde impossible : " + (e.message ?: "erreur"))
+        }
+    }
+
+    private fun readBackup(uri: Uri) {
+        try {
+            val t = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: throw Exception("fichier illisible")
+            Store.importJson(t)
+            toast("Sauvegarde restaurée ✅ Ferme puis rouvre l'application pour tout voir.")
+            updateHeader()
+        } catch (e: Exception) {
+            toast("Restauration impossible : " + (e.message ?: "fichier incorrect"))
+        }
+    }
 
     // ---------- Onglet 1 : leçon ----------
     private fun lessonTab(): View {
@@ -371,7 +447,7 @@ class MainActivity : Activity() {
         super.onActivityResult(req, res, data)
         val uri = data?.data
         if (res != RESULT_OK || uri == null) return
-        when (req) { 10 -> importPdf(uri); 11 -> importImage(uri); 12 -> importVideo(uri) }
+        when (req) { 10 -> importPdf(uri); 11 -> importImage(uri); 12 -> importVideo(uri); 20 -> writeBackup(uri); 21 -> readBackup(uri) }
     }
 
     private fun gotText(r: String, what: String) {
@@ -621,17 +697,20 @@ class MainActivity : Activity() {
         startListening()
     }
 
-    /** Autorisations pour les salons de proximité (Bluetooth, Wi-Fi direct). */
+    /** Autorisations pour les salons de proximité (Bluetooth, Wi-Fi direct, localisation). */
     fun askNearby(cb: (Boolean) -> Unit) {
-        val need = ArrayList<String>()
+        val essential = ArrayList<String>()
         if (Build.VERSION.SDK_INT >= 31) {
-            need.add(Manifest.permission.BLUETOOTH_ADVERTISE)
-            need.add(Manifest.permission.BLUETOOTH_CONNECT)
-            need.add(Manifest.permission.BLUETOOTH_SCAN)
+            essential.add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            essential.add(Manifest.permission.BLUETOOTH_CONNECT)
+            essential.add(Manifest.permission.BLUETOOTH_SCAN)
         }
-        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        if (Build.VERSION.SDK_INT <= 32) need.add(Manifest.permission.ACCESS_FINE_LOCATION)
-        val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (Build.VERSION.SDK_INT >= 33) essential.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        if (Build.VERSION.SDK_INT <= 30) essential.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        val all = ArrayList<String>(essential)
+        if (!all.contains(Manifest.permission.ACCESS_FINE_LOCATION)) all.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        val missing = all.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        nearbyEssential = essential
         if (missing.isEmpty()) { cb(true); return }
         nearbyCb = cb
         requestPermissions(missing.toTypedArray(), 2)
@@ -643,7 +722,7 @@ class MainActivity : Activity() {
         if (requestCode == 2) {
             val cb = nearbyCb
             nearbyCb = null
-            cb?.invoke(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
+            cb?.invoke(nearbyEssential.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
         }
     }
 

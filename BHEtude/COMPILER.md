@@ -1,5 +1,8 @@
-# BH Étude v4
-1. Dépôt GitHub : envoie tout le contenu (.github compris). Actions > Build APK > Run workflow (la première fois c'est plus long).
+# BH Étude v6
+IMPORTANT (une seule fois) : cette version est signée avec une clé fixe (app/bh.keystore).
+Désinstalle l'ancienne BH Étude avant d'installer celle-ci. Ensuite, toutes les versions suivantes
+s'installent PAR-DESSUS sans effacer tes leçons, cartes et statistiques.
+(Garde bien le fichier app/bh.keystore dans ton dépôt GitHub.)
+
+1. Dépôt GitHub : envoie tout le contenu (.github et app/bh.keystore compris). Actions > Build APK > Run workflow.
 2. Télécharge « BH-Etude-APK » et installe app-debug.apk.
-3. Réglages (☰ Menu) : la clé Groq est facultative. Sans clé ou sans internet, le moteur BH hors ligne travaille.
-4. Salon de proximité : aucun réglage. Bluetooth + Wi-Fi + localisation activés, l'app sur chaque téléphone.

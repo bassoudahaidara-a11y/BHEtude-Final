@@ -106,6 +106,7 @@ object Md {
     }
 
     var offline = false
+    var fontPx = 16
 
     private val SYM = linkedMapOf(
         "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\Delta" to "Δ", "\\delta" to "δ", "\\theta" to "θ",
@@ -155,8 +156,8 @@ object Md {
         val head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
         val js = "var F=" + fill + ";function u(){if(F){window.scrollTo(0,document.documentElement.scrollHeight)}else{Android.h(document.documentElement.scrollHeight)}}"
         val tail = "try{new ResizeObserver(u).observe(document.body)}catch(e){}u();</script></body></html>"
-        if (offline) return head + "<style>" + CSS + "</style></head><body>" + body + "<script>" + js + "window.addEventListener('load',u);" + tail
-        return head + "<link rel=stylesheet href='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'><style>" + CSS + "</style></head><body>" + body +
+        if (offline) return head + "<style>" + CSS + "body{font-size:" + fontPx + "px}</style></head><body>" + body + "<script>" + js + "window.addEventListener('load',u);" + tail
+        return head + "<link rel=stylesheet href='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'><style>" + CSS + "body{font-size:" + fontPx + "px}</style></head><body>" + body +
             "<script src='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js'></script>" +
             "<script src='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js'></script>" +
             "<script>" + js +

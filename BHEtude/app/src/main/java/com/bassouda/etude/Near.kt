@@ -1,11 +1,13 @@
 package com.bassouda.etude
 
 import android.content.Context
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.ConnectionsClient
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
 import com.google.android.gms.nearby.connection.DiscoveryOptions
@@ -69,7 +71,8 @@ class Near(ctx: Context, private val ui: Listener) {
                 ui.onConnected(id, nm)
             } else {
                 names.remove(id)
-                ui.onError("Connexion refusée ou impossible.")
+                val c = r.status.statusCode
+                ui.onError(if (c == ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED) "L'hôte a refusé ta demande." else "Connexion impossible (" + c + " : " + ConnectionsStatusCodes.getStatusCodeString(c) + ").")
             }
         }
         override fun onDisconnected(id: String) {
@@ -87,18 +90,20 @@ class Near(ctx: Context, private val ui: Listener) {
     }
 
     private fun fail(e: Exception) {
-        ui.onError("Impossible de démarrer : active le Bluetooth, le Wi-Fi et la localisation. (" + (e.message ?: "") + ")")
+        val code = if (e is ApiException) e.statusCode else -1
+        val txt = if (code >= 0) ConnectionsStatusCodes.getStatusCodeString(code) else (e.message ?: "erreur inconnue")
+        ui.onError("Salon de proximité impossible (" + code + " : " + txt + "). Touche « Tester mon téléphone » pour voir ce qui manque.")
     }
 
     fun host(salon: String) {
         isHost = true
-        val opt = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+        val opt = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
         client.startAdvertising(salon + "|" + me, service, life, opt).addOnFailureListener { e -> fail(e) }
     }
 
     fun discover() {
         isHost = false
-        val opt = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+        val opt = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
         client.startDiscovery(service, disc, opt).addOnFailureListener { e -> fail(e) }
     }
 

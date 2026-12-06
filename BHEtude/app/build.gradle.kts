@@ -9,10 +9,25 @@ android {
         applicationId = "com.bassouda.etude"
         minSdk = 30
         targetSdk = 35
-        versionCode = 4
-        versionName = "4.0"
+        versionCode = 6
+        versionName = "6.0"
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    // Clé de signature fixe : chaque nouvelle version s'installe PAR-DESSUS l'ancienne sans effacer tes leçons.
+    signingConfigs {
+        create("bh") {
+            storeFile = file("bh.keystore")
+            storePassword = "bhetude2026"
+            keyAlias = "bh"
+            keyPassword = "bhetude2026"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("bh") }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("bh")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

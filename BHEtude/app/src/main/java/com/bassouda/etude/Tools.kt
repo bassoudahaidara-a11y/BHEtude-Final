@@ -19,16 +19,65 @@ class Tools(private val a: MainActivity) {
     private var phaseMin = 0
 
     fun menu() {
-        val items = arrayOf("📚 Bibliothèque de leçons", "🧮 Calculatrice et équations", "⏱ Minuteur d'étude", "📊 Mes statistiques", "⚙ Réglages")
+        val items = arrayOf("🏠 Aujourd'hui", "📚 Bibliothèque de leçons", "🧮 Calculatrice et équations", "⏱ Minuteur d'étude", "📊 Mes statistiques", "💾 Sauvegarde et restauration", "⚙ Réglages", "ℹ️ À propos")
         AlertDialog.Builder(a).setTitle("Menu").setItems(items) { _, w ->
             when (w) {
-                0 -> library("")
-                1 -> calculator()
-                2 -> pomodoro()
-                3 -> stats()
-                else -> a.askKey()
+                0 -> today()
+                1 -> library("")
+                2 -> calculator()
+                3 -> pomodoro()
+                4 -> stats()
+                5 -> backup()
+                6 -> a.askKey()
+                else -> about()
             }
         }.show()
+    }
+
+    // ----- Aujourd'hui, sauvegarde, à propos -----
+    private fun today() {
+        val due = Store.dueCount()
+        val xp = Store.xpToday()
+        val goal = 30L
+        val n = minOf(10L, xp * 10 / goal).toInt()
+        val bar = "▰".repeat(n) + "▱".repeat(10 - n)
+        val lib = Store.lib()
+        val last = if (lib.length() > 0) lib.getJSONObject(0).getString("t") else "aucune pour l'instant"
+        val tips = listOf(
+            "Révise 10 minutes chaque jour : c'est mieux qu'une heure une fois par semaine.",
+            "Explique ta leçon à voix haute comme à un ami : tu verras ce que tu n'as pas compris.",
+            "Dors bien : le cerveau range les leçons pendant la nuit.",
+            "Fais d'abord les cartes difficiles, puis les faciles.",
+            "Après chaque leçon, écris trois phrases avec tes mots à toi.")
+        val tip = tips[((System.currentTimeMillis() / 86400000L) % tips.size).toInt()]
+        val tv = TextView(a)
+        tv.setPadding(a.dp(20), a.dp(10), a.dp(20), a.dp(10))
+        tv.textSize = 16f
+        tv.setTextColor(Color.WHITE)
+        tv.text = "🔥 Série : " + Store.streakNow() + " jour(s)\n🎯 Objectif du jour : " + bar + "  " + xp + "/" + goal + " XP\n" +
+            "🗂 Cartes à revoir : " + due + "\n📚 Dernière leçon : " + last + "\n\n💡 " + tip
+        val b = AlertDialog.Builder(a).setTitle("Aujourd'hui").setView(tv)
+        if (due > 0) b.setPositiveButton("Réviser mes cartes") { _, _ -> a.show(3) }
+        if (lib.length() > 0) b.setNeutralButton("Ouvrir ma dernière leçon") { _, _ ->
+            a.lessonBox.setText(lib.getJSONObject(0).getString("x"))
+            a.show(0)
+        }
+        b.setNegativeButton("Fermer", null)
+        b.show()
+    }
+
+    private fun backup() {
+        AlertDialog.Builder(a).setTitle("Sauvegarde")
+            .setMessage("Enregistre tes leçons, tes cartes et tes statistiques dans un fichier (Drive, mémoire du téléphone…). Si tu changes de téléphone ou si tu réinstalles l'application, tu pourras tout retrouver.")
+            .setPositiveButton("Enregistrer") { _, _ -> a.startExport() }
+            .setNeutralButton("Restaurer") { _, _ -> a.startImport() }
+            .setNegativeButton("Fermer", null).show()
+    }
+
+    private fun about() {
+        AlertDialog.Builder(a).setTitle("BH Étude 6.0")
+            .setMessage("Créée par Bassouda Haïdara (BH).\n\n• Leçons, cartes de révision, évaluations, salons\n• IA en ligne (Groq) ou moteur BH hors ligne\n• Tes données restent sur ton téléphone")
+            .setPositiveButton("OK", null).show()
     }
 
     // ----- Bibliothèque -----
