@@ -75,7 +75,7 @@ class Tools(private val a: MainActivity) {
     }
 
     private fun about() {
-        AlertDialog.Builder(a).setTitle("BH Étude 6.0")
+        AlertDialog.Builder(a).setTitle("BH Étude 6.1")
             .setMessage("Créée par Bassouda Haïdara (BH).\n\n• Leçons, cartes de révision, évaluations, salons\n• IA en ligne (Groq) ou moteur BH hors ligne\n• Tes données restent sur ton téléphone")
             .setPositiveButton("OK", null).show()
     }

@@ -232,23 +232,62 @@ object Local {
         val mk = tokens(mine).map { stem(it) }.toSet()
         val have = key.filter { mk.contains(stem(it)) }
         val miss = key.filter { !mk.contains(stem(it)) }
+        val ss = sentences(lesson)
+        val words = mine.trim().split(Regex("\\s+")).size
         var note = Math.round(have.size.toDouble() / key.size * 10.0).toInt()
-        if (mine.trim().split(Regex("\\s+")).size < 8) note = minOf(note, 4)
-        val sb = StringBuilder("## Vérification hors ligne\n")
-        sb.append("**Note indicative : ").append(note).append("/10**\n\n")
-        sb.append("| Idée importante | Dans ta compréhension |\n| --- | --- |\n")
-        for (k in key) sb.append("| ").append(k).append(" | ").append(if (have.contains(k)) "✅ présent" else "❌ absent").append(" |\n")
+        if (words < 8) note = minOf(note, 4)
+        val level = if (note >= 9) "Excellent" else if (note >= 7) "Très bien" else if (note >= 5) "Correct mais incomplet" else if (note >= 3) "À retravailler" else "Il manque l'essentiel"
+        val sb = StringBuilder("## Note : ").append(note).append("/10 · ").append(level).append("\n")
+        sb.append("Tu as repris ").append(have.size).append(" idée(s) importante(s) sur ").append(key.size).append(", en ").append(words).append(" mots.\n\n")
+        sb.append("| Idée importante | Verdict | Ce que dit la leçon |\n| --- | --- | --- |\n")
+        for (k in key) {
+            val s = ss.firstOrNull { norm(it).contains(norm(k)) }?.take(110) ?: ""
+            sb.append("| ").append(k).append(" | ").append(if (have.contains(k)) "✅ présent" else "❌ absent").append(" | ").append(s.replace("|", "/")).append(" |\n")
+        }
+        if (have.isNotEmpty()) sb.append("\n## Ce qui est bien\nTu parles bien de : ").append(have.joinToString(", ")).append(".\n")
         if (miss.isNotEmpty()) {
             sb.append("\n## Ce qui manque\n")
-            val ss = sentences(lesson)
-            for (m in miss.take(4)) {
+            for (m in miss.take(5)) {
                 val s = ss.firstOrNull { norm(it).contains(norm(m)) }
                 if (s != null) sb.append("- **").append(m).append("** : ").append(s).append("\n")
             }
         } else {
             sb.append("\nBravo, tu as repris toutes les idées importantes !\n")
         }
-        sb.append("\nLe moteur hors ligne compare les mots importants ; il ne juge pas le sens comme une vraie IA.")
+        val defs = definitions(lesson).filter { d -> miss.any { m -> norm(d.second).contains(norm(m)) } }.take(3)
+        if (defs.isNotEmpty()) {
+            sb.append("\n## Définitions à retenir\n")
+            for (d in defs) sb.append("- **").append(d.first).append("** : ").append(d.second).append("\n")
+        }
+        sb.append("\n## Pour progresser\n")
+        if (words < 20) sb.append("- Écris plus de phrases : explique avec tes mots, pas seulement avec des mots clés.\n")
+        if (miss.isNotEmpty()) sb.append("- Relis les phrases ci-dessus, puis réécris ta compréhension.\n")
+        sb.append("- Ajoute un exemple concret pris dans ta vie.\n- Teste-toi dans l'onglet Évaluer.\n")
+        val qs = cloze(lesson, 3)
+        if (qs.isNotEmpty()) {
+            sb.append("\n## Vérifie-toi\n")
+            for (i in qs.indices) sb.append(i + 1).append(". ").append(qs[i].q).append("\n")
+        }
+        sb.append("\nVérification faite hors ligne : elle compare les mots importants, elle ne juge pas le sens comme une vraie IA.")
+        return sb.toString()
+    }
+
+    fun complete(lesson: String, mine: String): String {
+        val key = keywords(lesson, 12)
+        val mk = tokens(mine).map { stem(it) }.toSet()
+        val miss = key.filter { !mk.contains(stem(it)) }
+        val ss = sentences(lesson)
+        val sb = StringBuilder("## Ta compréhension complétée\n").append(mine.trim()).append("\n\n")
+        val add = ArrayList<String>()
+        for (m in miss.take(5)) {
+            val s = ss.firstOrNull { norm(it).contains(norm(m)) }
+            if (s != null && !add.contains(s)) add.add(s)
+        }
+        if (add.isEmpty()) sb.append("Rien d'important ne manque. Bravo !")
+        else {
+            sb.append("## À ajouter pour être complet\n")
+            for (s in add) sb.append("- ").append(s).append("\n")
+        }
         return sb.toString()
     }
 

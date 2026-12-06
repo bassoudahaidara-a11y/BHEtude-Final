@@ -555,31 +555,63 @@ class MainActivity : Activity() {
     private fun understandTab(): View {
         val l = page()
         l.addView(label("Ce que j'ai compris"))
-        understandBox = edit("Écris ici ce que tu as compris, ou touche le micro et parle…", 6)
+        val tip = out()
+        tip.text = "Écris ou dis ce que tu as compris de la leçon, avec tes mots. Plus tu expliques, mieux je peux t'aider : je compare avec ta leçon, je corrige, je complète et je te propose de quoi te tester."
+        l.addView(tip)
+        understandBox = edit("Ex. : La photosynthèse permet aux plantes de fabriquer leur nourriture avec la lumière…", 7)
         l.addView(understandBox)
         val r = row()
         r.addView(btn("🎤 Parler") { dictate(understandBox) }, w1())
-        r.addView(btn("Vérifier") { checkUnderstanding() }, w1())
+        r.addView(btn("✅ Vérifier") { understandAction("check") }, w1())
         l.addView(r)
+        val r2 = row()
+        r2.addView(btn("✍️ Corriger mon texte") { understandAction("fix") }, w1())
+        r2.addView(btn("🧒 Réexpliquer simplement") { understandAction("simple") }, w1())
+        l.addView(r2)
+        val r3 = row()
+        r3.addView(btn("🔊 Lire", CARD) { speak(understandOut.text) }, w1())
+        r3.addView(btn("🗑 Effacer", CARD) { understandBox.setText(""); understandOut.text = "" }, w1())
+        l.addView(r3)
         understandOut = RichOut(this)
         l.addView(understandOut.view)
         return wrap(l)
     }
 
-    private fun checkUnderstanding() {
+    private fun localUnderstand(kind: String, raw: String, mine: String): String = when (kind) {
+        "fix" -> Local.complete(raw, mine)
+        "simple" -> Local.explain(raw)
+        else -> Local.check(raw, mine)
+    }
+
+    private fun understandAction(kind: String) {
         val mine = understandBox.text.toString().trim()
-        if (mine.isEmpty()) { understandOut.text = "Écris ou dis d'abord ce que tu as compris."; return }
         val raw = lessonBox.text.toString().trim()
+        if (kind != "simple" && mine.isEmpty()) { understandOut.text = "Écris ou dis d'abord ce que tu as compris."; return }
+        if (kind == "simple" && raw.isEmpty()) { understandOut.text = "Ajoute d'abord une leçon dans l'onglet Leçon."; return }
         val on = useOnline()
-        understandOut.text = if (on) "Je vérifie…" else "Je vérifie hors ligne…"
-        val q = "LEÇON :\n" + Local.condense(raw.ifEmpty { "(aucune leçon fournie : juge avec tes connaissances)" }, 5000) +
-            "\n\nCE QUE L'ÉLÈVE A COMPRIS :\n" + mine +
-            "\n\nRéponds en 4 parties : 1) Ce qui est juste. 2) Ce qui est faux ou ce qui manque. 3) La bonne explication corrigée. 4) Une note sur 10. Sois encourageant."
+        understandOut.text = if (on) "Je réfléchis…" else "Je travaille hors ligne…"
+        val lesson = Local.condense(raw.ifEmpty { "(aucune leçon fournie : juge avec tes connaissances)" }, 5000)
+        val head = "LEÇON :\n" + lesson + "\n\nCOMPRÉHENSION DE L'ÉLÈVE :\n" + mine + "\n\n"
+        val prompt = when (kind) {
+            "fix" -> head + "Réécris proprement la compréhension de l'élève : garde ses idées, corrige ses erreurs, complète ce qui manque. " +
+                "Écris 6 à 10 phrases claires avec un exemple concret. Puis liste en dessous ce que tu as changé et pourquoi."
+            "simple" -> "LEÇON :\n" + lesson + (if (mine.isNotEmpty()) "\n\nCE QUE L'ÉLÈVE A COMPRIS :\n" + mine else "") +
+                "\n\nRéexplique cette leçon très simplement, comme à un enfant de 10 ans : une explication courte, deux exemples de la vie de tous les jours, puis une astuce pour retenir facilement."
+            else -> head + "Analyse cette compréhension comme un vrai professeur. Réponds en Markdown, dans cet ordre : " +
+                "1) ## Note sur 10, avec une phrase d'explication. " +
+                "2) Un tableau Markdown avec les colonnes Idée importante | Ce que dit l'élève | Verdict (✅ juste, ⚠️ partiel, ❌ faux ou absent). " +
+                "3) ## Ce qui est bien. " +
+                "4) ## Erreurs et confusions (pour chaque erreur : ce que l'élève a dit, puis la correction). " +
+                "5) ## Ce qui manque. " +
+                "6) ## Explication corrigée et complète (un paragraphe clair avec un exemple concret). " +
+                "7) ## Vérifie-toi : trois questions pour tester l'élève, sans donner les réponses. " +
+                "8) ## Conseil pour progresser. Sois précis et encourageant."
+        }
         bg({
             if (on) {
-                try { Groq.ask(SYS, q) } catch (e: Exception) { Local.check(raw, mine) }
-            } else Local.check(raw, mine)
-        }) { understandOut.text = it; Store.gain(3) }
+                try { Groq.ask(SYS, prompt) } catch (e: Exception) { localUnderstand(kind, raw, mine) }
+            } else localUnderstand(kind, raw, mine)
+        }) { understandOut.text = it; Store.gain(if (kind == "check") 5 else 3) }
     }
 
     // ---------- Onglet 3 : évaluation ----------

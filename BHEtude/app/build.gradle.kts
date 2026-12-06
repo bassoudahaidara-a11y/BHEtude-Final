@@ -9,8 +9,8 @@ android {
         applicationId = "com.bassouda.etude"
         minSdk = 30
         targetSdk = 35
-        versionCode = 6
-        versionName = "6.0"
+        versionCode = 7
+        versionName = "6.1"
     }
     // Clé de signature fixe : chaque nouvelle version s'installe PAR-DESSUS l'ancienne sans effacer tes leçons.
     signingConfigs {

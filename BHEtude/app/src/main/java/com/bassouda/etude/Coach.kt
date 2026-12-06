@@ -168,7 +168,7 @@ class Coach(private val a: MainActivity) {
         fab.visibility = View.GONE
         panel.translationY = panelH.toFloat()
         panel.animate().translationY(0f).setDuration(260).start()
-        if (bubbles.isEmpty()) push(false, "Salut Bassouda ! Je suis ton coach. Pose-moi une question ou touche le micro et parle.", true)
+        if (bubbles.isEmpty()) push(false, listOf("Bonjour ! Je suis ton coach d'étude. Dis-moi ce que tu veux comprendre, ou touche le micro et parle.", "Prêt à apprendre ? Pose-moi une question, je t'explique pas à pas.", "Je suis là pour t'aider à comprendre ta leçon. Par quoi on commence ?", "Besoin d'un coup de main ? Écris ou dis ta question, je m'en occupe.").random(), true)
     }
 
     private fun close() {
