@@ -49,7 +49,7 @@ class CardsTab(private val a: MainActivity) {
         if (reviewing && pos < queue.size) { review(); return }
         if (reviewing) { reviewing = false; a.toast("Session terminée, bravo ! 🎉") }
         val info = TextView(a)
-        info.setTextColor(Color.WHITE)
+        info.setTextColor(Theme.text)
         info.textSize = 16f
         info.text = "Total : " + total + " carte(s)\nÀ revoir maintenant : " + d.size + "\nMaîtrisées : " + mastered()
         info.setPadding(0, 0, 0, a.dp(8))
@@ -71,7 +71,7 @@ class CardsTab(private val a: MainActivity) {
         val c = Store.cards()
         val o = c.getJSONObject(queue[pos])
         val head = TextView(a)
-        head.setTextColor(0xFF8FB8FF.toInt())
+        head.setTextColor(Theme.hint)
         head.text = "Carte " + (pos + 1) + " sur " + queue.size + "  ·  boîte " + o.getInt("box") + "/5"
         box.addView(head)
         val face = RichOut(a)

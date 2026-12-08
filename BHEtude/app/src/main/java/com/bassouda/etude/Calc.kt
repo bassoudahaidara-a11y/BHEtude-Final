@@ -85,9 +85,9 @@ object Calc {
         }
         private fun fn(name: String, a: Double): Double {
             if (name == "sqrt" || name == "racine") { if (a < 0) throw Exception("racine d'un nombre négatif"); return Math.sqrt(a) }
-            if (name == "sin") return Math.sin(Math.toRadians(a))
-            if (name == "cos") return Math.cos(Math.toRadians(a))
-            if (name == "tan") return Math.tan(Math.toRadians(a))
+            if (name == "sin") return Math.sin(if (s.contains("pi")) a else Math.toRadians(a))
+            if (name == "cos") return Math.cos(if (s.contains("pi")) a else Math.toRadians(a))
+            if (name == "tan") return Math.tan(if (s.contains("pi")) a else Math.toRadians(a))
             if (name == "ln") return Math.log(a)
             if (name == "log") return Math.log10(a)
             if (name == "abs") return Math.abs(a)
@@ -114,6 +114,7 @@ object Calc {
     }
 
     fun looksMath(q: String): Boolean {
+        if (Adv.isCommand(q)) return true
         val s = prep(q)
         if (s.isEmpty() || !s.any { it.isDigit() }) return false
         return Regex("[0-9x)][-+*/^=(][0-9x(]|sqrt|\\^").containsMatchIn(s)
@@ -141,6 +142,8 @@ object Calc {
 
     /** Résultat en Markdown, ou texte commençant par « ERR » si ce n'est pas un calcul valide. */
     fun solve(input: String): String {
+        val adv = Adv.solve(input)
+        if (adv != null) return adv
         val s = prep(input)
         if (s.isEmpty()) return "ERR Écris un calcul ou une équation."
         try {
@@ -148,7 +151,7 @@ object Calc {
             if (eq < 0) {
                 val v = P(s, 0.0).parse()
                 var r = "## Résultat\n`" + s + "` = **" + fmt(v) + "**"
-                if (Regex("sin|cos|tan").containsMatchIn(s)) r += "\n\n(Angles en degrés.)"
+                if (Regex("sin|cos|tan").containsMatchIn(s) && !s.contains("pi")) r += "\n\n(Angles en degrés.)"
                 return r
             }
             if (s.indexOf('=', eq + 1) >= 0) return "ERR Une seule égalité à la fois."
@@ -175,7 +178,7 @@ object Calc {
         val f2 = f(2.0)
         val a = (f1 + fm) / 2 - c
         val b = (f1 - fm) / 2
-        if (Math.abs(f2 - (4 * a + 2 * b + c)) > 1e-6 * (1 + Math.abs(f2))) throw Exception("je sais résoudre jusqu'au 2e degré (ax² + bx + c = 0)")
+        if (Math.abs(f2 - (4 * a + 2 * b + c)) > 1e-6 * (1 + Math.abs(f2))) return Adv.solveEq(s, l, r)
         val sb = StringBuilder("## Équation\n")
         sb.append(D).append(s.replace("*", "\\cdot ")).append(D).append("\n")
         sb.append("On met tout du même côté :\n").append(D).append(poly(a, b, c)).append(" = 0").append(D).append("\n")

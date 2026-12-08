@@ -130,20 +130,26 @@ object Md {
 
     private fun wrapTex(x: String): String = if (x.length <= 1 || x.all { it.isLetterOrDigit() }) x else "(" + x + ")"
 
-    /** Sans internet, les formules LaTeX sont converties en symboles simples (², √, ×, Δ…). */
+    private val SYM2 = listOf("\\infty" to "∞", "\\int" to "∫", "\\in" to "∈", "\\cup" to "∪", "\\sum" to "Σ", "\\lim" to "lim",
+        "\\arcsin" to "arcsin", "\\arccos" to "arccos", "\\arctan" to "arctan", "\\ldots" to "…")
+
+    /** Sans internet, les formules LaTeX sont converties en symboles simples (², √, ×, Δ, fractions a/b…). */
     fun tex(src: String): String {
         var t = src.replace("\$\$", "").replace("\\[", "").replace("\\]", "").replace("\\(", "").replace("\\)", "").replace("\$", "")
-        var changed = true
-        while (changed) {
-            changed = false
-            t = Regex("\\\\frac\\{([^{}]*)\\}\\{([^{}]*)\\}").replace(t) { changed = true; wrapTex(it.groupValues[1]) + "/" + wrapTex(it.groupValues[2]) }
-        }
-        t = Regex("\\\\sqrt\\{([^{}]*)\\}").replace(t) { "√" + wrapTex(it.groupValues[1]) }
+        t = Regex("\\\\text\\{([^{}]*)\\}").replace(t) { it.groupValues[1] }
         t = Regex("\\^\\{([^{}]*)\\}").replace(t) { mapAll(it.groupValues[1], SUP) ?: ("^(" + it.groupValues[1] + ")") }
         t = Regex("\\^([0-9n])").replace(t) { SUP[it.groupValues[1][0]].toString() }
         t = Regex("_\\{([^{}]*)\\}").replace(t) { mapAll(it.groupValues[1], SUB) ?: ("_" + it.groupValues[1]) }
         t = Regex("_([0-9])").replace(t) { SUB[it.groupValues[1][0]].toString() }
-        t = Regex("\\\\text\\{([^{}]*)\\}").replace(t) { it.groupValues[1] }
+        var changed = true
+        var guard = 0
+        while (changed && guard < 25) {
+            guard++
+            changed = false
+            t = Regex("\\\\frac\\{([^{}]*)\\}\\{([^{}]*)\\}").replace(t) { changed = true; wrapTex(it.groupValues[1]) + "/" + wrapTex(it.groupValues[2]) }
+            t = Regex("\\\\sqrt\\{([^{}]*)\\}").replace(t) { changed = true; "√" + wrapTex(it.groupValues[1]) }
+        }
+        for (e in SYM2.sortedByDescending { it.first.length }) t = t.replace(e.first, e.second)
         for (e in SYM.entries.sortedByDescending { it.key.length }) t = t.replace(e.key, e.value)
         return t.replace("\\", "").replace("{", "").replace("}", "")
     }
@@ -156,8 +162,8 @@ object Md {
         val head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
         val js = "var F=" + fill + ";function u(){if(F){window.scrollTo(0,document.documentElement.scrollHeight)}else{Android.h(document.documentElement.scrollHeight)}}"
         val tail = "try{new ResizeObserver(u).observe(document.body)}catch(e){}u();</script></body></html>"
-        if (offline) return head + "<style>" + CSS + "body{font-size:" + fontPx + "px}</style></head><body>" + body + "<script>" + js + "window.addEventListener('load',u);" + tail
-        return head + "<link rel=stylesheet href='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'><style>" + CSS + "body{font-size:" + fontPx + "px}</style></head><body>" + body +
+        if (offline) return head + "<style>" + CSS + "body{font-size:" + fontPx + "px}" + Theme.css() + "</style></head><body>" + body + "<script>" + js + "window.addEventListener('load',u);" + tail
+        return head + "<link rel=stylesheet href='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'><style>" + CSS + "body{font-size:" + fontPx + "px}" + Theme.css() + "</style></head><body>" + body +
             "<script src='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js'></script>" +
             "<script src='https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js'></script>" +
             "<script>" + js +

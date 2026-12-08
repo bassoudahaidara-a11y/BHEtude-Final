@@ -41,11 +41,11 @@ class Coach(private val a: MainActivity) {
         g.cornerRadius = a.dp(r).toFloat()
         return g
     }
-    private fun icon(t: String, bg: GradientDrawable, onClick: () -> Unit): Button {
+    private fun icon(t: String, bg: GradientDrawable, fg: Int = Theme.text, onClick: () -> Unit): Button {
         val b = Button(a)
         b.text = t
         b.textSize = 18f
-        b.setTextColor(Color.WHITE)
+        b.setTextColor(fg)
         b.setPadding(0, 0, 0, 0)
         b.minWidth = 0
         b.minHeight = 0
@@ -62,7 +62,7 @@ class Coach(private val a: MainActivity) {
     fun attach(frame: FrameLayout) {
         panelH = (a.resources.displayMetrics.heightPixels * 0.62f).toInt()
 
-        fab = icon("🤖", oval(a.CYAN, a.ACC)) { open() }
+        fab = icon("🤖", oval(a.CYAN, a.ACC), Color.WHITE) { open() }
         fab.textSize = 26f
         fab.elevation = a.dp(8).toFloat()
         val lp = FrameLayout.LayoutParams(a.dp(62), a.dp(62), Gravity.BOTTOM or Gravity.END)
@@ -76,7 +76,7 @@ class Coach(private val a: MainActivity) {
 
         panel = LinearLayout(a)
         panel.orientation = LinearLayout.VERTICAL
-        val pg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF16275A.toInt(), 0xFF0A1330.toInt()))
+        val pg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Theme.panelTop, Theme.panelBottom))
         val rr = a.dp(28).toFloat()
         pg.cornerRadii = floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)
         panel.background = pg
@@ -106,7 +106,7 @@ class Coach(private val a: MainActivity) {
         val title = TextView(a)
         title.text = "BH Coach"
         title.textSize = 17f
-        title.setTextColor(Color.WHITE)
+        title.setTextColor(Theme.text)
         title.typeface = Typeface.DEFAULT_BOLD
         status = TextView(a)
         status.text = "● En ligne, je t'écoute"
@@ -115,10 +115,10 @@ class Coach(private val a: MainActivity) {
         col.addView(title)
         col.addView(status)
         head.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val vb = icon("🔊", oval(0x22FFFFFF)) { }
+        val vb = icon("🔊", oval(Theme.overlay)) { }
         vb.setOnClickListener { voice = !voice; vb.text = if (voice) "🔊" else "🔇"; if (!voice) a.stopSpeak() }
         head.addView(vb, sq(40))
-        head.addView(icon("✖", oval(0x22FFFFFF)) { close() }, sq(40))
+        head.addView(icon("✖", oval(Theme.overlay)) { close() }, sq(40))
         panel.addView(head)
 
         log = RichOut(a, true)
@@ -137,7 +137,7 @@ class Coach(private val a: MainActivity) {
             "📚 Comment réviser ?" to "Comment réviser efficacement cette leçon ?"
         )
         for (p in items) {
-            val b = a.btn(p.first, 0xFF1F3A7A.toInt()) { send(p.second) }
+            val b = a.btn(p.first, Theme.card) { send(p.second) }
             b.textSize = 12f
             val cp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             cp.setMargins(a.dp(3), a.dp(6), a.dp(3), a.dp(6))
@@ -150,14 +150,14 @@ class Coach(private val a: MainActivity) {
         bar.gravity = Gravity.CENTER_VERTICAL
         input = EditText(a)
         input.hint = "Pose ta question…"
-        input.setHintTextColor(0xFF8899BB.toInt())
-        input.setTextColor(Color.WHITE)
+        input.setHintTextColor(Theme.hintEdit)
+        input.setTextColor(Theme.text)
         input.maxLines = 3
-        input.background = round(0xFF1B2E5E.toInt(), 26)
+        input.background = round(Theme.card, 26)
         input.setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10))
         bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(icon("🎤", oval(a.CYAN, a.ACC)) { a.dictate(input) }, sq(48))
-        bar.addView(icon("➤", oval(a.ACC, 0xFF1B5FD0.toInt())) { send(input.text.toString()) }, sq(48))
+        bar.addView(icon("🎤", oval(a.CYAN, a.ACC), Color.WHITE) { a.dictate(input) }, sq(48))
+        bar.addView(icon("➤", oval(a.ACC, a.ACC), Color.WHITE) { send(input.text.toString()) }, sq(48))
         panel.addView(bar)
 
         a.onDictated = { t -> if (t === input) send(input.text.toString()) }

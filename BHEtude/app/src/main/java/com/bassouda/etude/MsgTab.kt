@@ -101,7 +101,7 @@ class MsgTab(private val a: MainActivity) : Near.Listener, Mqtt.Listener {
     private fun home() {
         val who = TextView(a)
         who.text = "Mon pseudo : @" + me
-        who.setTextColor(Color.WHITE)
+        who.setTextColor(Theme.text)
         who.setPadding(0, 0, 0, a.dp(6))
         box.addView(who)
 

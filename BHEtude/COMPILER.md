@@ -1,4 +1,4 @@
-# BH Étude v6.1
+# BH Étude v9
 IMPORTANT (une seule fois) : cette version est signée avec une clé fixe (app/bh.keystore).
 Désinstalle l'ancienne BH Étude avant d'installer celle-ci. Ensuite, toutes les versions suivantes
 s'installent PAR-DESSUS sans effacer tes leçons, cartes et statistiques.

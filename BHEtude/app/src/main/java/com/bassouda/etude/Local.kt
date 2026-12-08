@@ -19,12 +19,12 @@ object Local {
 
     fun norm(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
 
-    private fun stem(w: String): String {
+    fun stem(w: String): String {
         val n = norm(w)
         return if (n.length > 4 && n.endsWith("s")) n.dropLast(1) else n
     }
 
-    private fun tokens(s: String): List<String> =
+    fun tokens(s: String): List<String> =
         s.lowercase().split(Regex("[^\\p{L}0-9]+")).filter { it.length > 2 && !STOP.contains(it) }
 
     fun sentences(t: String): List<String> =
@@ -112,9 +112,274 @@ object Local {
 
     fun summaryMd(t: String): String {
         val sb = StringBuilder("## Résumé\n")
-        for (s in summary(t, 5)) sb.append("- ").append(s).append("\n")
+        for (s in summaryPro(t, 5)) sb.append("- ").append(s).append("\n")
         val kw = keywords(t, 8)
         if (kw.isNotEmpty()) sb.append("\n**Mots clés :** ").append(kw.joinToString(", ")).append("\n")
+        return sb.toString()
+    }
+
+    private fun jacc(a: Set<String>, b: Set<String>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val i = a.count { b.contains(it) }
+        return i.toDouble() / (a.size + b.size - i)
+    }
+
+    private val CUES = listOf("en résumé", "en conclusion", "il faut retenir", "à retenir", "important", "essentiel", "principal",
+        "définition", "donc", "ainsi", "par conséquent", "c'est pourquoi", "règle", "théorème", "formule", "propriété")
+
+    private fun sscore(s: String, st: Stat, idx: Int, total: Int): Double {
+        var sc = score(s, st)
+        val l = norm(s)
+        if (CUES.any { l.contains(norm(it)) }) sc *= 1.25
+        if (idx == 0) sc *= 1.3 else if (idx < total / 10) sc *= 1.1
+        if (idx == total - 1) sc *= 1.1
+        if (DEF.containsMatchIn(s)) sc *= 1.2
+        if (s.length < 40) sc *= 0.7
+        if (s.length > 260) sc *= 0.8
+        return sc
+    }
+
+    /** Résumé amélioré : phrases importantes (position, mots clés, définitions), sans répétition, dans l'ordre du texte. */
+    fun summaryPro(t: String, n: Int): List<String> {
+        val ss = sentences(t)
+        if (ss.size <= n) return ss
+        val st = stat(t)
+        val sc = ss.indices.map { sscore(ss[it], st, it, ss.size) }
+        val top = sc.maxOrNull() ?: 1.0
+        val mx = if (top > 0.0) top else 1.0
+        val stems = ss.map { s -> tokens(s).map { stem(it) }.toSet() }
+        val chosen = ArrayList<Int>()
+        val pool = ss.indices.toMutableList()
+        while (chosen.size < n && pool.isNotEmpty()) {
+            var best = pool[0]
+            var bv = -1e9
+            for (i in pool) {
+                var red = 0.0
+                for (j in chosen) red = maxOf(red, jacc(stems[i], stems[j]))
+                val v = 0.75 * sc[i] / mx - 0.25 * red
+                if (v > bv) { bv = v; best = i }
+            }
+            chosen.add(best)
+            pool.remove(best)
+        }
+        return chosen.sorted().map { ss[it] }
+    }
+
+    private fun parts(t: String): List<String> {
+        val lines = t.replace("\r", "").split("\n")
+        val res = ArrayList<String>()
+        val cur = StringBuilder()
+        val headRe = Regex("^(chapitre|partie|section|[0-9]+[.)]|[IVX]+[.)])", RegexOption.IGNORE_CASE)
+        for (ln in lines) {
+            val s = ln.trim()
+            val head = s.isNotEmpty() && s.length < 70 && !s.endsWith(".") && !s.endsWith(",") &&
+                (s.startsWith("#") || headRe.containsMatchIn(s) || (s == s.uppercase() && s.any { it.isLetter() }))
+            if (head && cur.length > 600) { res.add(cur.toString()); cur.setLength(0) }
+            cur.append(ln).append("\n")
+        }
+        if (cur.isNotBlank()) res.add(cur.toString())
+        val merged = ArrayList<String>()
+        for (p in res) {
+            if (merged.isNotEmpty() && p.length < 250) merged[merged.size - 1] = merged[merged.size - 1] + "\n" + p else merged.add(p)
+        }
+        var out: List<String> = merged
+        if (out.size <= 1) {
+            val ss = sentences(t)
+            val n = ((ss.size + 9) / 10).coerceIn(1, 12)
+            if (ss.size >= 8 && n > 1) {
+                val size = (ss.size + n - 1) / n
+                val g = ArrayList<String>()
+                var i = 0
+                while (i < ss.size) {
+                    g.add(ss.subList(i, minOf(i + size, ss.size)).joinToString(" "))
+                    i += size
+                }
+                out = g
+            } else out = listOf(t)
+        }
+        if (out.size > 15) {
+            val per = (out.size + 14) / 15
+            out = out.chunked(per).map { it.joinToString("\n") }
+        }
+        return out
+    }
+
+    fun byParts(t: String): String {
+        val ps = parts(t)
+        val sb = StringBuilder("## Vue d'ensemble\n")
+        for (s in summaryPro(t, 4)) sb.append("- ").append(s).append("\n")
+        for (i in ps.indices) {
+            val first = ps[i].trim().lines().firstOrNull() ?: ""
+            val title = if (first.length in 3..70 && !first.endsWith(".")) first.trimStart('#', ' ') else keywords(ps[i], 3).joinToString(", ")
+            sb.append("\n## Partie ").append(i + 1).append(" : ").append(title).append("\n")
+            for (s in summaryPro(ps[i], 3)) sb.append("- ").append(s).append("\n")
+        }
+        return sb.toString()
+    }
+
+    /** 1 = court, 2 = moyen, 3 = détaillé, 4 = par parties. */
+    fun summaryLevel(t: String, level: Int): String {
+        return summaryByParts(t, if (level == 4) 2 else level)
+    }
+
+    private fun summaryLevelOld(t: String, level: Int): String {
+        if (level == 4) return byParts(t)
+        val n = if (level == 1) 3 else if (level == 2) 6 else 10
+        val sb = StringBuilder()
+        val main = summaryPro(t, 1)
+        if (main.isNotEmpty()) sb.append("## Idée principale\n").append(main[0]).append("\n\n")
+        sb.append("## Résumé").append(if (level == 1) " court" else if (level == 3) " détaillé" else "").append("\n")
+        val sum = summaryPro(t, n)
+        for (s in sum) sb.append("- ").append(s).append("\n")
+        val kw = keywords(t, if (level == 1) 5 else 10)
+        if (kw.isNotEmpty()) sb.append("\n**Mots clés :** ").append(kw.joinToString(", ")).append("\n")
+        if (level >= 2) {
+            val defs = definitions(t).take(5)
+            if (defs.isNotEmpty()) {
+                sb.append("\n## À retenir\n")
+                for (d in defs) sb.append("- **").append(d.first).append("** : ").append(d.second).append("\n")
+            }
+            val nums = sentences(t).filter { Regex("\\b(1[0-9]{3}|20[0-9]{2})\\b|[0-9]+ ?%").containsMatchIn(it) }.take(4)
+            if (nums.isNotEmpty()) {
+                sb.append("\n## Dates et chiffres\n")
+                for (s in nums) sb.append("- ").append(s).append("\n")
+            }
+        }
+        val w0 = t.trim().split(Regex("\\s+")).size
+        val w1 = sum.joinToString(" ").split(Regex("\\s+")).size
+        sb.append("\nTexte de ").append(w0).append(" mots résumé en ").append(w1).append(" mots.")
+        return sb.toString()
+    }
+
+    private fun partTitle(p: String): String {
+        val first = p.trim().lines().firstOrNull()?.trim() ?: ""
+        val head = first.length in 3..70 && !first.endsWith(".") && !first.endsWith(",") && first.split(" ").size <= 10
+        val t = if (head) first.trimStart('#', ' ') else ""
+        return if (t.isNotEmpty() && t.any { it.isLetter() }) t else keywords(p, 3).joinToString(", ")
+    }
+
+    /** Découpe en parties, mais garde la même part pour chaque partie : la fin de la leçon n'est jamais sacrifiée. */
+    fun condenseBalanced(t: String, max: Int): String {
+        if (t.length <= max) return t
+        val ps = parts(t)
+        if (ps.size <= 1) return condense(t, max)
+        val per = max / ps.size
+        val sb = StringBuilder()
+        for (i in ps.indices) sb.append("[Partie ").append(i + 1).append("]\n").append(condense(ps[i], per)).append("\n\n")
+        return sb.toString()
+    }
+
+    /** Résumé de CHAQUE partie, puis un résumé général en bas. level : 1 court, 2 moyen, 3 détaillé. */
+    fun summaryByParts(t: String, level: Int): String {
+        val ps = parts(t)
+        val sb = StringBuilder()
+        val perPart = if (level == 1) 1 else if (level == 2) 2 else 4
+        if (ps.size > 1) {
+            sb.append("## 📚 Résumé partie par partie\n")
+            for (i in ps.indices) {
+                val n = sentences(ps[i]).size
+                sb.append("\n### Partie ").append(i + 1).append(" : ").append(partTitle(ps[i])).append("\n")
+                val k = minOf(perPart + (if (n > 12) 1 else 0), maxOf(1, n))
+                for (s in summaryPro(ps[i], k)) sb.append("- ").append(s).append("\n")
+                if (level >= 2) {
+                    val kw = keywords(ps[i], 4)
+                    if (kw.isNotEmpty()) sb.append("**Mots clés :** ").append(kw.joinToString(", ")).append("\n")
+                }
+            }
+            sb.append("\n")
+        }
+        sb.append("## 🧭 Résumé général\n")
+        val all = sentences(t)
+        val target = maxOf(if (level == 1) 3 else if (level == 2) 5 else 8, minOf(ps.size, 8))
+        val picked = LinkedHashSet<String>()
+        if (ps.size > 1) for (p in ps) {
+            val b = summaryPro(p, 1)
+            if (b.isNotEmpty()) picked.add(b[0])
+        }
+        for (s in summaryPro(t, target * 2)) {
+            if (picked.size >= target) break
+            picked.add(s)
+        }
+        for (s in picked.sortedBy { all.indexOf(it) }) sb.append("- ").append(s).append("\n")
+        val kw = keywords(t, if (level == 1) 5 else 10)
+        if (kw.isNotEmpty()) sb.append("\n**Mots clés de la leçon :** ").append(kw.joinToString(", ")).append("\n")
+        if (level >= 2) {
+            val defs = definitions(t).take(5)
+            if (defs.isNotEmpty()) {
+                sb.append("\n## À retenir\n")
+                for (d in defs) sb.append("- **").append(d.first).append("** : ").append(d.second).append("\n")
+            }
+            val nums = sentences(t).filter { Regex("\\b(1[0-9]{3}|20[0-9]{2})\\b|[0-9]+ ?%").containsMatchIn(it) }.take(4)
+            if (nums.isNotEmpty()) {
+                sb.append("\n## Dates et chiffres\n")
+                for (s in nums) sb.append("- ").append(s).append("\n")
+            }
+        }
+        val w0 = t.trim().split(Regex("\\s+")).size
+        sb.append("\nLeçon de ").append(w0).append(" mots, résumée en ").append(ps.size).append(" partie(s).")
+        return sb.toString()
+    }
+
+    /** Explication de CHAQUE partie, puis une explication générale. */
+    fun explainByParts(t: String): String {
+        val ps = parts(t)
+        val sb = StringBuilder("## 📖 Explication partie par partie\n")
+        for (i in ps.indices) {
+            val p = ps[i]
+            if (ps.size > 1) sb.append("\n### Partie ").append(i + 1).append(" : ").append(partTitle(p)).append("\n")
+            val key = summaryPro(p, 3)
+            if (key.isNotEmpty()) sb.append("**L'idée :** ").append(key[0]).append("\n")
+            val defs = definitions(p).take(3)
+            if (defs.isNotEmpty()) {
+                sb.append("**À comprendre :**\n")
+                for (d in defs) sb.append("- **").append(d.first).append("** : ").append(d.second).append("\n")
+            } else if (key.size > 1) {
+                sb.append("**À comprendre :**\n")
+                for (s in key.drop(1)) sb.append("- ").append(s).append("\n")
+            }
+            val ex = examples(p).take(2)
+            if (ex.isNotEmpty()) {
+                sb.append("**Exemple de la leçon :**\n")
+                for (e in ex) sb.append("- ").append(e).append("\n")
+            }
+            val kw = keywords(p, 4)
+            if (kw.isNotEmpty()) sb.append("**À retenir :** ").append(kw.joinToString(", ")).append("\n")
+        }
+        sb.append("\n## 🧭 Explication générale\n")
+        val main = summaryPro(t, 1)
+        if (main.isNotEmpty()) sb.append("**Idée principale :** ").append(main[0]).append("\n")
+        if (ps.size > 1) sb.append("**Le fil de la leçon :** ").append(ps.joinToString(" → ") { partTitle(it) }).append("\n")
+        val kw = keywords(t, 8)
+        if (kw.isNotEmpty()) sb.append("**Mots clés :** ").append(kw.joinToString(", ")).append("\n")
+        sb.append("\nExplication faite hors ligne par le moteur BH, à partir de ton texte. En ligne, l'IA ajoute des analogies et des exemples inventés.")
+        return sb.toString()
+    }
+
+    /** Exemples de CHAQUE partie, puis les exemples à retenir. */
+    fun examplesByParts(t: String): String {
+        val ps = parts(t)
+        val sb = StringBuilder("## 💡 Exemples partie par partie\n")
+        val best = ArrayList<String>()
+        for (i in ps.indices) {
+            val p = ps[i]
+            if (ps.size > 1) sb.append("\n### Partie ").append(i + 1).append(" : ").append(partTitle(p)).append("\n")
+            val ex = examples(p).take(3)
+            val fo = formulas(p).take(2)
+            if (ex.isNotEmpty()) for (e in ex) { sb.append("- ").append(e).append("\n"); best.add(e) }
+            if (fo.isNotEmpty()) {
+                sb.append("**Formules et calculs :**\n")
+                for (f in fo) { sb.append("- ").append(f).append("\n"); best.add(f) }
+            }
+            if (ex.isEmpty() && fo.isEmpty()) {
+                val q = cloze(p, 1)
+                sb.append("Pas d'exemple écrit dans cette partie. Pour t'entraîner : ")
+                if (q.isNotEmpty()) sb.append(q[0].q) else sb.append("explique cette partie avec tes mots.")
+                sb.append("\n")
+            }
+        }
+        sb.append("\n## 🧭 Exemples à retenir\n")
+        if (best.isEmpty()) sb.append("Ta leçon ne contient pas d'exemple écrit. Connecte-toi à internet : l'IA inventera des exemples concrets pour chaque partie.\n")
+        else for (e in best.take(3)) sb.append("- ").append(e).append("\n")
         return sb.toString()
     }
 
@@ -163,9 +428,13 @@ object Local {
     }
 
     fun byKind(kind: String, t: String): String = when (kind) {
-        "resume" -> summaryMd(t)
+        "resume", "resume2", "resume4" -> summaryByParts(t, 2)
+        "resume1" -> summaryByParts(t, 1)
+        "resume3" -> summaryByParts(t, 3)
+        "explique" -> explainByParts(t)
+        "exemples" -> examplesByParts(t)
         "fiche" -> fiche(t)
-        else -> explain(t)
+        else -> explainByParts(t)
     }
 
     /** Questions : définitions + phrases à trous construites à partir de ta leçon. */
@@ -293,10 +562,14 @@ object Local {
 
     fun reply(q: String, lesson: String): String {
         val l = norm(q)
+        val learned = KB.taught(q)
+        if (learned != null) return "## Réponse apprise\n" + learned
+        val kbOn = KB.count() > 0
         if (Calc.looksMath(q)) {
             val r = Calc.solve(q)
             if (!r.startsWith("ERR")) return r
         }
+        if (lesson.isBlank() && kbOn) return KB.answer(q)
         if (lesson.isBlank()) return "Je suis en mode hors ligne. Ajoute une leçon dans l'onglet Leçon : je pourrai la résumer, te poser des questions, créer des cartes, ou résoudre un calcul."
         if (l.contains("resum") || l.contains("expliq")) return explain(lesson)
         if (l.contains("mot") && l.contains("cle")) return "**Mots clés :** " + keywords(lesson, 10).joinToString(", ")
@@ -316,6 +589,7 @@ object Local {
                 .filter { it.second > 0 }.sortedByDescending { it.second }.take(2)
             if (found.isNotEmpty()) return "Dans ta leçon :\n- " + found.joinToString("\n- ") { it.first }
         }
+        if (kbOn) return KB.answer(q)
         return "Je n'ai pas trouvé la réponse dans ta leçon. Essaie avec d'autres mots, ou connecte-toi à internet pour que l'IA en ligne réponde."
     }
 }
